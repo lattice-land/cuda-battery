@@ -98,7 +98,7 @@ namespace impl {
       s1++;
       s2++;
     }
-    return *(const unsigned char*)s1 - *(const unsigned char*)s2;
+    return static_cast<unsigned char>(*s1) - static_cast<unsigned char>(*s2);
   }
 }
 
