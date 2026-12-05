@@ -233,6 +233,7 @@ class pool_allocator {
       if(bytes == 0) {
         return nullptr;
       }
+      // An object is never aligned on more than its size, so a small allocation (`bytes <= alignment <= 16`) is aligned on the largest power of two not exceeding `bytes`, which reduces padding; otherwise we use the alignment of the pool.
       size_t smallest_alignment = (bytes > alignment || alignment > 16) ? alignment : impl::power2[bytes];
       size_t padding = 0;
       if(size_t(&mem[offset]) % smallest_alignment != 0) { // If we are currently unaligned.
@@ -318,7 +319,6 @@ public:
     return block->allocate(bytes);
   }
 
-  /** A default-constructed pool allocator has no pool: deallocating through it is a no-op. */
   CUDA NI void deallocate(void* ptr) {
     if(block != nullptr) {
       block->deallocate(ptr);
