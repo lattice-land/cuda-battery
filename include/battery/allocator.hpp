@@ -79,10 +79,7 @@ public:
 
   CUDA NI void deallocate(void* data) {
     #ifdef __CUDA_ARCH__
-      // Bug in Turbo when deleting with free. Couldn't find the reason yet.
-      #ifndef CUDA_THREADS_PER_BLOCK
-        std::free(data);
-      #endif
+      std::free(data);
     #else
       cudaError_t rc = cudaFree(data);
       if (rc != cudaSuccess) {
@@ -237,12 +234,16 @@ class pool_allocator {
         return nullptr;
       }
       size_t smallest_alignment = (bytes > alignment || alignment > 16) ? alignment : impl::power2[bytes];
+      size_t padding = 0;
       if(size_t(&mem[offset]) % smallest_alignment != 0) { // If we are currently unaligned.
-        size_t old_offset = offset;
-        offset += smallest_alignment - (size_t(&mem[offset]) % smallest_alignment);
-        unaligned_wasted_bytes += (offset - old_offset);
+        padding = smallest_alignment - (size_t(&mem[offset]) % smallest_alignment);
       }
-      assert(offset + bytes <= capacity);
+      // Not enough memory left in the pool: the pool is left unchanged.
+      if(offset + padding + bytes > capacity) {
+        return nullptr;
+      }
+      offset += padding;
+      unaligned_wasted_bytes += padding;
       assert((size_t)&mem[offset] % smallest_alignment == 0);
       void* m = (void*)&mem[offset];
       offset += bytes;
@@ -260,7 +261,10 @@ class pool_allocator {
   control_block* block;
 
 public:
-  NI pool_allocator() = default;
+  /** The size of the control block allocated (with `new`) by each pool. */
+  static constexpr size_t control_block_bytes = sizeof(control_block);
+
+  CUDA NI pool_allocator(): block(nullptr) {}
 
   CUDA NI pool_allocator(const pool_allocator& other):
     block(other.block)
@@ -284,12 +288,7 @@ private:
   CUDA void destroy() {
     block->counter--;
     if(block->counter == 0) {
-      // This is a temporary hack to disable deleting the block when using Turbo...
-      // Unfortunately, there is a bug with -arch gpu and it seems the block is deleted from host while allocating on device (or vice-versa).
-      #ifdef CUDA_THREADS_PER_BLOCK
-      #else
-        delete block;
-      #endif
+      delete block;
     }
   }
 
@@ -319,8 +318,11 @@ public:
     return block->allocate(bytes);
   }
 
+  /** A default-constructed pool allocator has no pool: deallocating through it is a no-op. */
   CUDA NI void deallocate(void* ptr) {
-    block->deallocate(ptr);
+    if(block != nullptr) {
+      block->deallocate(ptr);
+    }
   }
 
   CUDA NI void print() const {
