@@ -815,6 +815,15 @@ template<> CUDA NI inline void print(const float &x) { printf("%f", x); }
 template<> CUDA NI inline void print(const double &x) { printf("%lf", x); }
 template<> CUDA NI inline void print(char const* const &x) { printf("%s", x); }
 
+template <class T>
+struct wider_type {
+  using type = T;
+};
+
+template<> struct wider_type<short int> { using type = int; };
+template<> struct wider_type<int> { using type = long long int; };
+template<> struct wider_type<long long int> { using type = double; };
+
 } // namespace battery
 
 #endif // UTILITY_HPP
