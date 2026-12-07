@@ -19,11 +19,19 @@
   #include <numeric>
 #endif
 
+/** Saturating arithmetic (C++26): `saturating_add`, `saturating_sub` and `saturating_mul` clamp the exact result to the bounds of the integer type instead of overflowing.
+ * They are `cuda::std::saturating_*` (CCCL >= 3.4) when compiling with NVCC, and `std::saturating_*` otherwise. */
 namespace battery {
 #ifdef __NVCC__
   using cuda::std::midpoint;
+  using cuda::std::saturating_add;
+  using cuda::std::saturating_sub;
+  using cuda::std::saturating_mul;
 #else
   using std::midpoint;
+  using std::saturating_add;
+  using std::saturating_sub;
+  using std::saturating_mul;
 #endif
 }
 

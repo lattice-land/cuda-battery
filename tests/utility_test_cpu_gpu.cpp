@@ -239,12 +239,69 @@ void test_bitwise_operations() {
     COUNTR_ONE);
 }
 
+static_assert(battery::saturating_add(INT_MAX, 1) == INT_MAX);
+static_assert(battery::saturating_sub(0u, 1u) == 0u);
+static_assert(battery::saturating_mul(INT_MIN, -1) == INT_MAX);
+
+template<class T>
+CUDA void saturating_ops(T a, T b, T* res) {
+  res[0] = battery::saturating_add(a, b);
+  res[1] = battery::saturating_sub(a, b);
+  res[2] = battery::saturating_mul(a, b);
+}
+
+template<class T>
+CUDA_GLOBAL void saturating_ops_gpu(T a, T b, T* res) {
+  saturating_ops(a, b, res);
+}
+
+template<class T>
+void test_saturating_ops(T a, T b, T expect_add, T expect_sub, T expect_mul) {
+  const T expect[3] = {expect_add, expect_sub, expect_mul};
+  T cpu_res[3];
+  saturating_ops(a, b, cpu_res);
+  battery::managed_allocator managed_allocator;
+  T* gpu_res = static_cast<T*>(managed_allocator.allocate(3 * sizeof(T)));
+  saturating_ops_gpu<<<1, 1>>>(a, b, gpu_res);
+  CUDAEX(cudaDeviceSynchronize());
+  const char* names[3] = {"saturating_add", "saturating_sub", "saturating_mul"};
+  for(int i = 0; i < 3; ++i) {
+    if(cpu_res[i] != expect[i] || gpu_res[i] != expect[i]) {
+      printf("%s(%s): ", names[i], name_of_type<T>());
+      ::battery::print(a);
+      printf(", ");
+      ::battery::print(b);
+      printf(" == ");
+      ::battery::print(expect[i]);
+      printf(" but CPU == ");
+      ::battery::print(cpu_res[i]);
+      printf(" and GPU == ");
+      ::battery::print(gpu_res[i]);
+      printf("\n");
+      exit(EXIT_FAILURE);
+    }
+  }
+  managed_allocator.deallocate(gpu_res);
+}
+
+void test_all_saturating_ops() {
+  test_saturating_ops<int>(INT_MAX, 2, INT_MAX, INT_MAX - 2, INT_MAX);
+  test_saturating_ops<int>(INT_MIN, 2, INT_MIN + 2, INT_MIN, INT_MIN);
+  test_saturating_ops<int>(INT_MIN, -1, INT_MIN, INT_MIN + 1, INT_MAX);
+  test_saturating_ops<unsigned int>(1u, 2u, 3u, 0u, 2u);
+  test_saturating_ops<unsigned int>(UINT_MAX, 2u, UINT_MAX, UINT_MAX - 2u, UINT_MAX);
+  test_saturating_ops<long long int>(LLONG_MAX, -2LL, LLONG_MAX - 2, LLONG_MAX, LLONG_MIN);
+  test_saturating_ops<long long int>(1LL << 32, 1LL << 31, (1LL << 32) + (1LL << 31), 1LL << 31, LLONG_MAX);
+  test_saturating_ops<unsigned long long int>(ULLONG_MAX, 2ULL, ULLONG_MAX, ULLONG_MAX - 2ULL, ULLONG_MAX);
+}
+
 int main() {
   test_all_casts();
   test_bitwise_operations<unsigned char>();
   test_bitwise_operations<unsigned short>();
   test_bitwise_operations<unsigned int>();
   test_bitwise_operations<unsigned long long int>();
+  test_all_saturating_ops();
   printf("utility_test_cpu_gpu complete.\n");
   return 0;
 }

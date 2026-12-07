@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.30)
 cmake_policy(SET CMP0135 NEW)
 
 if(MSVC)
@@ -24,7 +24,7 @@ option(CUDA_BATTERY_BUILD_TESTS "CUDA_BATTERY_BUILD_TESTS" OFF)
 # Preparing the library
 
 add_library(cuda_battery INTERFACE)
-target_compile_features(cuda_battery INTERFACE cxx_std_20)
+target_compile_features(cuda_battery INTERFACE cxx_std_26)
 if(GPU)
   target_compile_features(cuda_battery INTERFACE cuda_std_20)
 endif()
