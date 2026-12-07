@@ -815,22 +815,12 @@ template<> CUDA NI inline void print(const float &x) { printf("%f", x); }
 template<> CUDA NI inline void print(const double &x) { printf("%lf", x); }
 template<> CUDA NI inline void print(char const* const &x) { printf("%s", x); }
 
-template <class T>
-struct wider_type {
-  using type = T;
-};
-
-template<> struct wider_type<short int> { using type = int; };
-template<> struct wider_type<int> { using type = long long int; };
-template<> struct wider_type<long long int> { using type = double; };
-
 /** Saturating arithmetic: `saturating_add`, `saturating_sub` and `saturating_mul` compute the exact result of the operation clamped to `[std::numeric_limits<T>::min(), std::numeric_limits<T>::max()]`, instead of wrapping around (unsigned integers) or being undefined behavior (signed integers) on overflow.
  * They follow the semantics of the C++26 functions of the same name, where `T` must be a signed or unsigned integer type (not `bool` or a character type).
  * The first available implementation is used among:
  *   1. libcu++ (`cuda::std::saturating_*`, CCCL >= 3.4) when compiling with `nvcc`, relying on PTX instructions such as `add.sat.s32` on GPU and on compiler intrinsics on CPU.
  *   2. The standard library (`std::saturating_*` in C++26, or `std::*_sat` before their renaming in P4052).
- *   3. The overflow builtins of GCC and Clang (`__builtin_*_overflow`), which compile to the arithmetic instruction followed by a test of the overflow flag.
- *   4. The portable implementation in `impl` (e.g., `nvcc` with CCCL < 3.4, or MSVC in C++20).
+ *   3. The portable implementation in `impl` (e.g., `nvcc` with CCCL < 3.4, or a C++20 standard library).
 */
 #if defined(__NVCC__) && defined(CCCL_VERSION) && CCCL_VERSION >= 3004000
   #define BATTERY_SATURATING_LIBCUDACXX
@@ -838,8 +828,6 @@ template<> struct wider_type<long long int> { using type = double; };
   #define BATTERY_SATURATING_STD
 #elif !defined(__NVCC__) && defined(__cpp_lib_saturation_arithmetic)
   #define BATTERY_SATURATING_STD_SAT
-#elif !defined(__NVCC__) && (defined(__GNUC__) || defined(__clang__))
-  #define BATTERY_SATURATING_BUILTINS
 #endif
 
 namespace impl {
@@ -937,9 +925,6 @@ CUDA INLINE constexpr T saturating_add(T x, T y) noexcept {
     return std::saturating_add(x, y);
   #elif defined(BATTERY_SATURATING_STD_SAT)
     return std::add_sat(x, y);
-  #elif defined(BATTERY_SATURATING_BUILTINS)
-    T r{};
-    return __builtin_add_overflow(x, y, &r) ? impl::saturate<T>(y < T{0}) : r;
   #else
     return impl::saturating_add(x, y);
   #endif
@@ -955,9 +940,6 @@ CUDA INLINE constexpr T saturating_sub(T x, T y) noexcept {
     return std::saturating_sub(x, y);
   #elif defined(BATTERY_SATURATING_STD_SAT)
     return std::sub_sat(x, y);
-  #elif defined(BATTERY_SATURATING_BUILTINS)
-    T r{};
-    return __builtin_sub_overflow(x, y, &r) ? impl::saturate<T>(!(y < T{0})) : r;
   #else
     return impl::saturating_sub(x, y);
   #endif
@@ -973,9 +955,6 @@ CUDA INLINE constexpr T saturating_mul(T x, T y) noexcept {
     return std::saturating_mul(x, y);
   #elif defined(BATTERY_SATURATING_STD_SAT)
     return std::mul_sat(x, y);
-  #elif defined(BATTERY_SATURATING_BUILTINS)
-    T r{};
-    return __builtin_mul_overflow(x, y, &r) ? impl::saturate<T>((x < T{0}) != (y < T{0})) : r;
   #else
     return impl::saturating_mul(x, y);
   #endif
