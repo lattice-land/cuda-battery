@@ -36,3 +36,14 @@ TEST(Utility, Strlen) {
   EXPECT_EQ(battery::strlen(""), 0);
   EXPECT_EQ(battery::strlen("1"), 1);
 }
+
+TEST(Utility, Saturating) {
+  EXPECT_EQ(battery::saturating_add(INT_MAX, 2), INT_MAX);
+  EXPECT_EQ(battery::saturating_add(INT_MIN, -1), INT_MIN);
+  EXPECT_EQ(battery::saturating_sub(INT_MIN, 2), INT_MIN);
+  EXPECT_EQ(battery::saturating_sub(1u, 2u), 0u);
+  EXPECT_EQ(battery::saturating_mul(INT_MIN, -1), INT_MAX);
+  EXPECT_EQ(battery::saturating_mul(1LL << 32, 1LL << 31), LLONG_MAX);
+  EXPECT_EQ(battery::saturating_mul(LLONG_MAX, -2LL), LLONG_MIN);
+  EXPECT_EQ(battery::saturating_add(3, 4), 7);
+}
