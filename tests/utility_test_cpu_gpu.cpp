@@ -9,6 +9,7 @@
 template<class T>
 CUDA const char* name_of_type() {
   if constexpr(std::is_same_v<T, char>) { return "char"; }
+  else if constexpr(std::is_same_v<T, signed char>) { return "signed char"; }
   else if constexpr(std::is_same_v<T, short>) { return "short"; }
   else if constexpr(std::is_same_v<T, int>) { return "int"; }
   else if constexpr(std::is_same_v<T, long int>) { return "long int"; }
@@ -239,12 +240,168 @@ void test_bitwise_operations() {
     COUNTR_ONE);
 }
 
+// Saturating arithmetic.
+
+static_assert(battery::saturating_add(INT_MAX, 1) == INT_MAX);
+static_assert(battery::saturating_sub(INT_MIN, 1) == INT_MIN);
+static_assert(battery::saturating_mul(INT_MIN, -1) == INT_MAX);
+static_assert(battery::saturating_sub(0u, 1u) == 0u);
+static_assert(battery::saturating_mul(LLONG_MAX, -2LL) == LLONG_MIN);
+static_assert(battery::impl::saturating_add(INT_MAX, 1) == INT_MAX);
+static_assert(battery::impl::saturating_sub(INT_MIN, 1) == INT_MIN);
+static_assert(battery::impl::saturating_mul(INT_MIN, -1) == INT_MAX);
+static_assert(battery::impl::saturating_sub(0u, 1u) == 0u);
+static_assert(battery::impl::saturating_mul(LLONG_MAX, -2LL) == LLONG_MIN);
+
+enum SaturatingOperation {
+  SATURATING_ADD,
+  SATURATING_SUB,
+  SATURATING_MUL
+};
+
+const char* name_of_saturating_op(SaturatingOperation op) {
+  switch(op) {
+    case SATURATING_ADD: return "saturating_add";
+    case SATURATING_SUB: return "saturating_sub";
+    case SATURATING_MUL: return "saturating_mul";
+    default: assert(0); return "unknown";
+  }
+}
+
+/** `portable` selects the fallback implementation `battery::impl::saturating_*`, otherwise the library one (if any). */
+template<class T>
+CUDA T run_saturating_op(T x, T y, SaturatingOperation op, bool portable) {
+  switch(op) {
+    case SATURATING_ADD: return portable ? battery::impl::saturating_add(x, y) : battery::saturating_add(x, y);
+    case SATURATING_SUB: return portable ? battery::impl::saturating_sub(x, y) : battery::saturating_sub(x, y);
+    case SATURATING_MUL: return portable ? battery::impl::saturating_mul(x, y) : battery::saturating_mul(x, y);
+    default: assert(0); return T{};
+  }
+}
+
+template<class T>
+CUDA_GLOBAL void run_saturating_op_gpu(const T* xs, const T* ys, T* res, int n, SaturatingOperation op, bool portable) {
+  for(int i = threadIdx.x; i < n; i += blockDim.x) {
+    res[i] = run_saturating_op(xs[i], ys[i], op, portable);
+  }
+}
+
+/** Reference implementation: exact computation on 128-bit integers, then clamping. */
+template<class T>
+T expected_saturating_op(T x, T y, SaturatingOperation op) {
+  static_assert(sizeof(T) <= sizeof(long long int));
+  using W = std::conditional_t<std::is_signed_v<T>, __int128, unsigned __int128>;
+  __int128 r;
+  switch(op) {
+    case SATURATING_ADD: r = static_cast<__int128>(x) + static_cast<__int128>(y); break;
+    case SATURATING_SUB: r = static_cast<__int128>(x) - static_cast<__int128>(y); break;
+    case SATURATING_MUL: {
+      // The product of two unsigned 64-bit integers does not fit in `__int128`.
+      const W p = static_cast<W>(x) * static_cast<W>(y);
+      if(p > static_cast<W>(std::numeric_limits<T>::max())) { return std::numeric_limits<T>::max(); }
+      r = static_cast<__int128>(p);
+      break;
+    }
+    default: assert(0); return T{};
+  }
+  if(r > static_cast<__int128>(std::numeric_limits<T>::max())) { return std::numeric_limits<T>::max(); }
+  if(r < static_cast<__int128>(std::numeric_limits<T>::min())) { return std::numeric_limits<T>::min(); }
+  return static_cast<T>(r);
+}
+
+template<class T>
+void print_integer(T x) {
+  if constexpr(std::is_signed_v<T>) { printf("%lld", static_cast<long long int>(x)); }
+  else { printf("%llu", static_cast<unsigned long long int>(x)); }
+}
+
+/** Values around the bounds of `T` and around the square root of its bounds (where the multiplication starts overflowing), plus some pseudo-random values. */
+template<class T>
+std::vector<T> saturating_test_values() {
+  using L = std::numeric_limits<T>;
+  const T lsqrt = static_cast<T>(T{1} << (L::digits / 2));
+  const T usqrt = static_cast<T>(T{1} << ((L::digits + 1) / 2));
+  std::vector<T> values = {T{0}, T{1}, T{2}, T{3}, L::max(), static_cast<T>(L::max() - 1),
+    static_cast<T>(L::max() / 2), static_cast<T>(L::max() / 2 + 1),
+    lsqrt, static_cast<T>(lsqrt - 1), static_cast<T>(lsqrt + 1),
+    usqrt, static_cast<T>(usqrt - 1), static_cast<T>(usqrt + 1)};
+  if constexpr(std::is_signed_v<T>) {
+    for(T v : {T{1}, T{2}, T{3}, lsqrt, static_cast<T>(lsqrt - 1), static_cast<T>(lsqrt + 1), usqrt, static_cast<T>(usqrt - 1), static_cast<T>(usqrt + 1)}) {
+      values.push_back(static_cast<T>(-v));
+    }
+    values.insert(values.end(), {L::min(), static_cast<T>(L::min() + 1), static_cast<T>(L::min() / 2), static_cast<T>(L::min() / 2 - 1)});
+  }
+  unsigned long long seed = 42;
+  for(int i = 0; i < 10; ++i) {
+    seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+    values.push_back(static_cast<T>(seed >> (64 - sizeof(T) * CHAR_BIT)));
+  }
+  return values;
+}
+
+template<class T>
+void test_saturating_ops() {
+  std::vector<T> values = saturating_test_values<T>();
+  const int n = values.size() * values.size();
+  battery::managed_allocator managed_allocator;
+  T* xs = static_cast<T*>(managed_allocator.allocate(n * sizeof(T)));
+  T* ys = static_cast<T*>(managed_allocator.allocate(n * sizeof(T)));
+  T* res = static_cast<T*>(managed_allocator.allocate(n * sizeof(T)));
+  for(int i = 0; i < values.size(); ++i) {
+    for(int j = 0; j < values.size(); ++j) {
+      xs[i * values.size() + j] = values[i];
+      ys[i * values.size() + j] = values[j];
+    }
+  }
+  for(SaturatingOperation op : {SATURATING_ADD, SATURATING_SUB, SATURATING_MUL}) {
+    for(bool portable : {false, true}) {
+      run_saturating_op_gpu<<<1, 256>>>(xs, ys, res, n, op, portable);
+      CUDAEX(cudaDeviceSynchronize());
+      for(int i = 0; i < n; ++i) {
+        T expect = expected_saturating_op(xs[i], ys[i], op);
+        T cpu_result = run_saturating_op(xs[i], ys[i], op, portable);
+        if(cpu_result != expect || res[i] != expect) {
+          printf("%s%s(%s): x = ", portable ? "impl::" : "", name_of_saturating_op(op), name_of_type<T>());
+          print_integer(xs[i]);
+          printf(", y = ");
+          print_integer(ys[i]);
+          printf("\n  expected = ");
+          print_integer(expect);
+          printf("\n  CPU = ");
+          print_integer(cpu_result);
+          printf("\n  GPU = ");
+          print_integer(res[i]);
+          printf("\n");
+          exit(EXIT_FAILURE);
+        }
+      }
+    }
+  }
+  managed_allocator.deallocate(xs);
+  managed_allocator.deallocate(ys);
+  managed_allocator.deallocate(res);
+}
+
+void test_all_saturating_ops() {
+  test_saturating_ops<signed char>();
+  test_saturating_ops<unsigned char>();
+  test_saturating_ops<short>();
+  test_saturating_ops<unsigned short>();
+  test_saturating_ops<int>();
+  test_saturating_ops<unsigned int>();
+  test_saturating_ops<long int>();
+  test_saturating_ops<unsigned long int>();
+  test_saturating_ops<long long int>();
+  test_saturating_ops<unsigned long long int>();
+}
+
 int main() {
   test_all_casts();
   test_bitwise_operations<unsigned char>();
   test_bitwise_operations<unsigned short>();
   test_bitwise_operations<unsigned int>();
   test_bitwise_operations<unsigned long long int>();
+  test_all_saturating_ops();
   printf("utility_test_cpu_gpu complete.\n");
   return 0;
 }

@@ -824,6 +824,163 @@ template<> struct wider_type<short int> { using type = int; };
 template<> struct wider_type<int> { using type = long long int; };
 template<> struct wider_type<long long int> { using type = double; };
 
+/** Saturating arithmetic: `saturating_add`, `saturating_sub` and `saturating_mul` compute the exact result of the operation clamped to `[std::numeric_limits<T>::min(), std::numeric_limits<T>::max()]`, instead of wrapping around (unsigned integers) or being undefined behavior (signed integers) on overflow.
+ * They follow the semantics of the C++26 functions of the same name, where `T` must be a signed or unsigned integer type (not `bool` or a character type).
+ * The first available implementation is used among:
+ *   1. libcu++ (`cuda::std::saturating_*`, CCCL >= 3.4) when compiling with `nvcc`, relying on PTX instructions such as `add.sat.s32` on GPU and on compiler intrinsics on CPU.
+ *   2. The standard library (`std::saturating_*` in C++26, or `std::*_sat` before their renaming in P4052).
+ *   3. The overflow builtins of GCC and Clang (`__builtin_*_overflow`), which compile to the arithmetic instruction followed by a test of the overflow flag.
+ *   4. The portable implementation in `impl` (e.g., `nvcc` with CCCL < 3.4, or MSVC in C++20).
+*/
+#if defined(__NVCC__) && defined(CCCL_VERSION) && CCCL_VERSION >= 3004000
+  #define BATTERY_SATURATING_LIBCUDACXX
+#elif !defined(__NVCC__) && defined(__cpp_lib_saturation_arithmetic) && __cpp_lib_saturation_arithmetic >= 202603L
+  #define BATTERY_SATURATING_STD
+#elif !defined(__NVCC__) && defined(__cpp_lib_saturation_arithmetic)
+  #define BATTERY_SATURATING_STD_SAT
+#elif !defined(__NVCC__) && (defined(__GNUC__) || defined(__clang__))
+  #define BATTERY_SATURATING_BUILTINS
+#endif
+
+namespace impl {
+  /** The bound of `T` reached by an overflowing operation, given the sign of its exact result. */
+  template <class T>
+  CUDA INLINE constexpr T saturate(bool negative) {
+    constexpr T lo = std::numeric_limits<T>::min();
+    constexpr T hi = std::numeric_limits<T>::max();
+    return negative ? lo : hi;
+  }
+
+  /** Portable `battery::saturating_add`: wrapping addition, the overflow is detected on the sign bits. */
+  template <class T>
+  CUDA INLINE constexpr T saturating_add(T x, T y) {
+    using U = std::make_unsigned_t<T>;
+    const U r = static_cast<U>(static_cast<U>(x) + static_cast<U>(y));
+    if constexpr(std::is_unsigned_v<T>) {
+      return r < x ? saturate<T>(false) : r;
+    }
+    else {
+      // Overflow iff `x` and `y` have the same sign, and `r` has a different sign.
+      const bool overflow = static_cast<T>((static_cast<U>(x) ^ r) & (static_cast<U>(y) ^ r)) < T{0};
+      return overflow ? saturate<T>(x < T{0}) : static_cast<T>(r);
+    }
+  }
+
+  /** Portable `battery::saturating_sub`: wrapping subtraction, the overflow is detected on the sign bits. */
+  template <class T>
+  CUDA INLINE constexpr T saturating_sub(T x, T y) {
+    using U = std::make_unsigned_t<T>;
+    const U r = static_cast<U>(static_cast<U>(x) - static_cast<U>(y));
+    if constexpr(std::is_unsigned_v<T>) {
+      return x < y ? saturate<T>(true) : r;
+    }
+    else {
+      // Overflow iff `x` and `y` have different signs, and `r` has a sign different from `x`.
+      const bool overflow = static_cast<T>((static_cast<U>(x) ^ static_cast<U>(y)) & (static_cast<U>(x) ^ r)) < T{0};
+      return overflow ? saturate<T>(x < T{0}) : static_cast<T>(r);
+    }
+  }
+
+  /** Portable `battery::saturating_mul`: the product is computed exactly in a wider integer type (when one is available) and then clamped. */
+  template <class T>
+  CUDA INLINE constexpr T saturating_mul(T x, T y) {
+    constexpr bool is_signed = std::is_signed_v<T>;
+    constexpr T lo = std::numeric_limits<T>::min();
+    constexpr T hi = std::numeric_limits<T>::max();
+    if constexpr(sizeof(T) < sizeof(long long int)) {
+      using W = std::conditional_t<(sizeof(T) < sizeof(int)),
+        std::conditional_t<is_signed, int, unsigned int>,
+        std::conditional_t<is_signed, long long int, unsigned long long int>>;
+      const W r = static_cast<W>(x) * static_cast<W>(y);
+      if(r > static_cast<W>(hi)) { return hi; }
+      if constexpr(is_signed) {
+        if(r < static_cast<W>(lo)) { return lo; }
+      }
+      return static_cast<T>(r);
+    }
+  #ifdef __SIZEOF_INT128__
+    else if constexpr(sizeof(T) == sizeof(long long int)) {
+      using W = std::conditional_t<is_signed, __int128, unsigned __int128>;
+      const W r = static_cast<W>(x) * static_cast<W>(y);
+      // No overflow iff the higher half of `r` is the sign extension of its lower half (cheaper than comparing `r` to both bounds).
+      const T r_low = static_cast<T>(r);
+      return static_cast<W>(r_low) == r ? r_low : saturate<T>(is_signed && ((x < T{0}) != (y < T{0})));
+    }
+  #endif
+    else {
+      // No wider integer type: we check for overflow with a division.
+      using U = std::make_unsigned_t<T>;
+      if(x == T{0} || y == T{0}) { return T{0}; }
+      bool negative = false;
+      U ux = static_cast<U>(x);
+      U uy = static_cast<U>(y);
+      if constexpr(is_signed) {
+        negative = (x < T{0}) != (y < T{0});
+        ux = x < T{0} ? static_cast<U>(U{0} - ux) : ux;
+        uy = y < T{0} ? static_cast<U>(U{0} - uy) : uy;
+      }
+      const U bound = negative ? static_cast<U>(static_cast<U>(hi) + U{1}) : static_cast<U>(hi);
+      if(ux > bound / uy) { return saturate<T>(negative); }
+      const U r = static_cast<U>(ux * uy);
+      return static_cast<T>(negative ? static_cast<U>(U{0} - r) : r);
+    }
+  }
+} // namespace impl
+
+/** Saturating addition: `x + y` clamped to the bounds of `T`. */
+template <class T>
+CUDA INLINE constexpr T saturating_add(T x, T y) noexcept {
+  static_assert(std::is_integral_v<T> && !std::is_same_v<T, bool>, "saturating_add only works on integers.");
+  #if defined(BATTERY_SATURATING_LIBCUDACXX)
+    return ::cuda::std::saturating_add(x, y);
+  #elif defined(BATTERY_SATURATING_STD)
+    return std::saturating_add(x, y);
+  #elif defined(BATTERY_SATURATING_STD_SAT)
+    return std::add_sat(x, y);
+  #elif defined(BATTERY_SATURATING_BUILTINS)
+    T r{};
+    return __builtin_add_overflow(x, y, &r) ? impl::saturate<T>(y < T{0}) : r;
+  #else
+    return impl::saturating_add(x, y);
+  #endif
+}
+
+/** Saturating subtraction: `x - y` clamped to the bounds of `T`. */
+template <class T>
+CUDA INLINE constexpr T saturating_sub(T x, T y) noexcept {
+  static_assert(std::is_integral_v<T> && !std::is_same_v<T, bool>, "saturating_sub only works on integers.");
+  #if defined(BATTERY_SATURATING_LIBCUDACXX)
+    return ::cuda::std::saturating_sub(x, y);
+  #elif defined(BATTERY_SATURATING_STD)
+    return std::saturating_sub(x, y);
+  #elif defined(BATTERY_SATURATING_STD_SAT)
+    return std::sub_sat(x, y);
+  #elif defined(BATTERY_SATURATING_BUILTINS)
+    T r{};
+    return __builtin_sub_overflow(x, y, &r) ? impl::saturate<T>(!(y < T{0})) : r;
+  #else
+    return impl::saturating_sub(x, y);
+  #endif
+}
+
+/** Saturating multiplication: `x * y` clamped to the bounds of `T`. */
+template <class T>
+CUDA INLINE constexpr T saturating_mul(T x, T y) noexcept {
+  static_assert(std::is_integral_v<T> && !std::is_same_v<T, bool>, "saturating_mul only works on integers.");
+  #if defined(BATTERY_SATURATING_LIBCUDACXX)
+    return ::cuda::std::saturating_mul(x, y);
+  #elif defined(BATTERY_SATURATING_STD)
+    return std::saturating_mul(x, y);
+  #elif defined(BATTERY_SATURATING_STD_SAT)
+    return std::mul_sat(x, y);
+  #elif defined(BATTERY_SATURATING_BUILTINS)
+    T r{};
+    return __builtin_mul_overflow(x, y, &r) ? impl::saturate<T>((x < T{0}) != (y < T{0})) : r;
+  #else
+    return impl::saturating_mul(x, y);
+  #endif
+}
+
 } // namespace battery
 
 #endif // UTILITY_HPP
