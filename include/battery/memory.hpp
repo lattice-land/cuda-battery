@@ -18,6 +18,11 @@
   #include <atomic>
 #endif
 
+#ifdef WITH_MPI
+  #include <mpi.h>
+  #include <vector>
+#endif
+
 #include "utility.hpp"
 
 namespace battery {
@@ -163,6 +168,169 @@ public:
     return a.exchange(v, mem_order);
   }
 };
+
+#ifdef WITH_MPI
+
+template <class T>
+class distributed_atomic {
+  MPI_Win win;
+  MPI_Datatype type;
+  std::vector<int> homes;
+  int current;
+
+  T fetch_and_op(T v, MPI_Op op, int home) const {
+    T x;
+    MPI_Fetch_and_op(&v, &x, type, home, 0, op, win);
+    MPI_Win_flush(home, win);
+    return x;
+  }
+
+public:
+  distributed_atomic(T v) {
+    static_assert(std::is_arithmetic_v<T>);
+    MPI_Type_match_size(std::is_floating_point_v<T> ? MPI_TYPECLASS_REAL : MPI_TYPECLASS_INTEGER, sizeof(T), &type);
+    int rank, size, home;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+    MPI_Comm node_comm;
+    MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm);
+    MPI_Allreduce(&rank, &home, 1, MPI_INT, MPI_MIN, node_comm);
+    MPI_Comm_free(&node_comm);
+    std::vector<int> all_homes(size);
+    MPI_Allgather(&home, 1, MPI_INT, all_homes.data(), 1, MPI_INT, MPI_COMM_WORLD);
+    for(int r = 0; r < size; ++r) {
+      if(all_homes[r] == r) {
+        if(r == home) {
+          current = homes.size();
+        }
+        homes.push_back(r);
+      }
+    }
+    T* replica;
+    MPI_Win_allocate(rank == home ? sizeof(T) : 0, sizeof(T), MPI_INFO_NULL, MPI_COMM_WORLD, &replica, &win);
+    MPI_Win_lock_all(0, win);
+    if(rank == home) {
+      exchange(v);
+    }
+    MPI_Barrier(MPI_COMM_WORLD);
+  }
+
+  distributed_atomic(const distributed_atomic&) = delete;
+  distributed_atomic& operator=(const distributed_atomic&) = delete;
+
+  ~distributed_atomic() {
+    MPI_Win_unlock_all(win);
+    MPI_Win_free(&win);
+  }
+
+  int nodes() const {
+    return homes.size();
+  }
+
+  int node() const {
+    return current;
+  }
+
+  T load() const {
+    return load(current);
+  }
+
+  T load(int i) const {
+    return fetch_and_op(T{}, MPI_NO_OP, homes[i]);
+  }
+
+  T exchange(T v) {
+    return fetch_and_op(v, MPI_REPLACE, homes[current]);
+  }
+};
+
+class distributed_memory {
+public:
+  template <class T> using atomic_type = distributed_atomic<T>;
+  constexpr static const bool sequential = false;
+
+  template <class T>
+  static T load(const atomic_type<T>& a) {
+    return a.load();
+  }
+
+  template <class T>
+  static void store(atomic_type<T>& a, T v) {
+    a.exchange(v);
+  }
+
+  template <class T>
+  static T exchange(atomic_type<T>& a, T v) {
+    return a.exchange(v);
+  }
+};
+
+template <class T>
+class centralized_atomic {
+  MPI_Win win;
+  MPI_Datatype type;
+
+  T fetch_and_op(T v, MPI_Op op) const {
+    T x;
+    MPI_Fetch_and_op(&v, &x, type, 0, 0, op, win);
+    MPI_Win_flush(0, win);
+    return x;
+  }
+
+public:
+  centralized_atomic(T v) {
+    static_assert(std::is_arithmetic_v<T>);
+    MPI_Type_match_size(std::is_floating_point_v<T> ? MPI_TYPECLASS_REAL : MPI_TYPECLASS_INTEGER, sizeof(T), &type);
+    int rank;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    T* replica;
+    MPI_Win_allocate(rank == 0 ? sizeof(T) : 0, sizeof(T), MPI_INFO_NULL, MPI_COMM_WORLD, &replica, &win);
+    MPI_Win_lock_all(0, win);
+    if(rank == 0) {
+      exchange(v);
+    }
+    MPI_Barrier(MPI_COMM_WORLD);
+  }
+
+  centralized_atomic(const centralized_atomic&) = delete;
+  centralized_atomic& operator=(const centralized_atomic&) = delete;
+
+  ~centralized_atomic() {
+    MPI_Win_unlock_all(win);
+    MPI_Win_free(&win);
+  }
+
+  T load() const {
+    return fetch_and_op(T{}, MPI_NO_OP);
+  }
+
+  T exchange(T v) {
+    return fetch_and_op(v, MPI_REPLACE);
+  }
+};
+
+class centralized_memory {
+public:
+  template <class T> using atomic_type = centralized_atomic<T>;
+  constexpr static const bool sequential = false;
+
+  template <class T>
+  static T load(const atomic_type<T>& a) {
+    return a.load();
+  }
+
+  template <class T>
+  static void store(atomic_type<T>& a, T v) {
+    a.exchange(v);
+  }
+
+  template <class T>
+  static T exchange(atomic_type<T>& a, T v) {
+    return a.exchange(v);
+  }
+};
+
+#endif // WITH_MPI
 
 }
 
