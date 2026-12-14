@@ -171,6 +171,10 @@ public:
 
 #ifdef WITH_MPI
 
+// Memories shared among MPI processes, relying on MPI one-sided communication (RMA).
+
+/** A value of type `T` with one replica per node.
+ * On each node, the process of lowest rank stores the replica in an MPI window created over `MPI_COMM_WORLD`, and `load` and `exchange` target the replica of the current node. */
 template <class T>
 class distributed_atomic {
   MPI_Win win;
@@ -244,6 +248,7 @@ public:
   }
 };
 
+/** Memory load and store operations on the replica of the current node of a value. */
 class distributed_memory {
 public:
   template <class T> using atomic_type = distributed_atomic<T>;
@@ -265,6 +270,7 @@ public:
   }
 };
 
+/** A value of type `T` stored once for all the processes, by the process of rank 0, in an MPI window created over `MPI_COMM_WORLD`. */
 template <class T>
 class centralized_atomic {
   MPI_Win win;
@@ -309,6 +315,7 @@ public:
   }
 };
 
+/** Memory load and store operations on a value stored by the process of rank 0. */
 class centralized_memory {
 public:
   template <class T> using atomic_type = centralized_atomic<T>;
