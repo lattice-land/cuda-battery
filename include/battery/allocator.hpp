@@ -205,12 +205,17 @@ namespace impl {
   __constant__
 #endif
 static const int power2[17] = {0, 1, 2, 2, 4, 4, 4, 4, 8, 8, 8, 8, 8, 8, 8, 8, 16};
+
+CUDA inline constexpr bool is_power_of_two(size_t x) {
+  return x != 0 && (x & (x - 1)) == 0;
+}
 }
 
 /** An allocator allocating memory from a pool of memory.
 The memory can for instance be the CUDA shared memory.
 This allocator is incomplete as it never frees the memory allocated.
 It allocates a control block using the "normal" `operator new`, where the address to the pool, its capacity and current offset are stored.
+The alignment of the pool must be a power of two (checked by an assertion).
 */
 class pool_allocator {
 
@@ -226,7 +231,9 @@ class pool_allocator {
 
     CUDA control_block(unsigned char* mem, size_t capacity, size_t alignment)
      : mem(mem), capacity(capacity), offset(0), alignment(alignment), num_deallocations(0), num_allocations(0), unaligned_wasted_bytes(0), counter(1)
-    {}
+    {
+      assert(impl::is_power_of_two(alignment));
+    }
 
     CUDA void* allocate(size_t bytes) {
       // printf("%p: allocate %lu bytes / %lu offset / %lu capacity / %lu alignment / %p current mem\n", mem, bytes, offset, capacity, alignment, &mem[offset]);
@@ -235,17 +242,16 @@ class pool_allocator {
       }
       // An object is never aligned on more than its size, so a small allocation (`bytes <= alignment <= 16`) is aligned on the largest power of two not exceeding `bytes`, which reduces padding; otherwise we use the alignment of the pool.
       size_t smallest_alignment = (bytes > alignment || alignment > 16) ? alignment : impl::power2[bytes];
-      size_t padding = 0;
-      if(size_t(&mem[offset]) % smallest_alignment != 0) { // If we are currently unaligned.
-        padding = smallest_alignment - (size_t(&mem[offset]) % smallest_alignment);
-      }
+      // The padding is `(-address) mod smallest_alignment`, computed with a mask because the alignment is a power of two.
+      // A 64-bit modulo is a function call on GPU, and `allocate` is often inlined where many registers are already used: it can increase the number of registers of the whole kernel.
+      size_t padding = (~size_t(&mem[offset]) + 1) & (smallest_alignment - 1);
       // Not enough memory left in the pool: the pool is left unchanged.
       if(offset + padding + bytes > capacity) {
         return nullptr;
       }
       offset += padding;
       unaligned_wasted_bytes += padding;
-      assert((size_t)&mem[offset] % smallest_alignment == 0);
+      assert(((size_t)&mem[offset] & (smallest_alignment - 1)) == 0);
       void* m = (void*)&mem[offset];
       offset += bytes;
       num_allocations++;
@@ -309,7 +315,9 @@ public:
     return *this;
   }
 
+  /** Change the alignment of the next allocations, and return the previous one. `alignment` must be a power of two. */
   CUDA size_t align_at(size_t alignment) {
+    assert(impl::is_power_of_two(alignment));
     size_t old = block->alignment;
     block->alignment = alignment;
     return old;
