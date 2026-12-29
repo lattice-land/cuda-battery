@@ -121,13 +121,13 @@ TEST(Vector, ResizeShrink) {
 
 TEST(Vector, PoolAlloc) {
   unsigned char mem[100];
-  size_t alignment = 10;
+  size_t alignment = 8;
   pool_allocator alloc(mem, 100, alignment);
   int wasted_mem = (alignment - (size_t)mem % alignment) % alignment;
   vector<int, pool_allocator> v1{3, alloc};
   EXPECT_EQ(alloc.used(), sizeof(int) * 3 + wasted_mem);
   vector<int, pool_allocator> v2{3, alloc};
-  wasted_mem += 8;
+  wasted_mem += 4;
   EXPECT_EQ(alloc.used(), sizeof(int) * 6 + wasted_mem);
   alignment = sizeof(int);
   alloc.align_at(alignment);
@@ -135,6 +135,34 @@ TEST(Vector, PoolAlloc) {
   vector<int, pool_allocator> v3{3, alloc};
   EXPECT_EQ(alloc.used(), sizeof(int) * 9 + wasted_mem);
 }
+
+TEST(Vector, PoolAllocAlignment) {
+  alignas(64) unsigned char mem[1024];
+  for(size_t alignment : {1, 2, 4, 8, 16, 32, 64}) {
+    for(size_t start = 0; start < 64; ++start) {
+      for(size_t bytes = 1; bytes <= 70; ++bytes) {
+        pool_allocator alloc(mem + start, 1024 - start, alignment);
+        // An object is aligned on the largest power of two not exceeding its size, up to the alignment of the pool.
+        size_t expected = alignment;
+        while(alignment <= 16 && expected > bytes) { expected /= 2; }
+        size_t padding = (expected - start % expected) % expected;
+        EXPECT_EQ(alloc.allocate(bytes), mem + start + padding);
+        EXPECT_EQ(alloc.used(), padding + bytes);
+        EXPECT_EQ(alloc.unaligned_wasted_bytes(), padding);
+      }
+    }
+  }
+}
+
+#ifndef NDEBUG
+TEST(VectorDeathTest, PoolAllocAlignmentNotPowerOfTwo) {
+  unsigned char mem[100];
+  EXPECT_DEATH(pool_allocator(mem, 100, 10), "is_power_of_two");
+  EXPECT_DEATH(pool_allocator(mem, 100, 0), "is_power_of_two");
+  pool_allocator alloc(mem, 100);
+  EXPECT_DEATH(alloc.align_at(12), "is_power_of_two");
+}
+#endif
 
 TEST(Vector, STLVectorConstructor) {
   std::vector<std::vector<int>> v1(100, std::vector<int>(100, 0));
