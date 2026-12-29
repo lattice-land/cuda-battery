@@ -20,8 +20,6 @@
   #include <numeric>
 #endif
 
-/** Saturating arithmetic (C++26): `saturating_add`, `saturating_sub` and `saturating_mul` clamp the exact result to the bounds of the integer type instead of overflowing.
- * They are `cuda::std::saturating_*` (CCCL >= 3.4) when compiling with NVCC, and `std::saturating_*` otherwise. */
 namespace battery {
 #ifdef __NVCC__
   using cuda::std::midpoint;
@@ -36,8 +34,6 @@ namespace battery {
 #endif
 }
 
-/** `has_single_bit(x)` is `true` if the unsigned integer `x` is a power of two.
- * It is `cuda::std::has_single_bit` when compiling with NVCC, and `std::has_single_bit` otherwise. */
 namespace battery {
 #ifdef __NVCC__
   using cuda::std::has_single_bit;
