@@ -729,9 +729,11 @@ CUDA INLINE constexpr T tdiv(T x, T y) {
   }
 }
 
+// Truncated modulus (`x % y` for integers), computed without `%` so that it is also defined on floating-point numbers.
+// No intermediate overflow: |y * tdiv(x, y)| <= |x|.
 template <class T>
 CUDA INLINE constexpr T tmod(T x, T y) {
-  return x % y;
+  return x - y * tdiv(x, y);
 }
 
 // Floor division and modulus, see (Leijen D. (2003). Division and Modulus for Computer Scientists).
@@ -752,13 +754,15 @@ CUDA INLINE constexpr T fdiv(T x, T y) {
     #endif
   }
   else {
-    return x / y - (battery::signum(x % y) == -battery::signum(y));
+    return x / y - (battery::signum(tmod(x, y)) == -battery::signum(y));
   }
 }
 
+// The floor modulus has the sign of `y`: the truncated modulus is shifted by `y` when their signs differ.
 template <class T>
 CUDA INLINE constexpr T fmod(T x, T y) {
-  return x % y + y * (battery::signum(x % y) == -battery::signum(y));
+  T r = tmod(x, y);
+  return r + y * (battery::signum(r) == -battery::signum(y));
 }
 
 // Ceil division and modulus.
@@ -779,13 +783,15 @@ CUDA INLINE constexpr T cdiv(T x, T y) {
     #endif
   }
   else {
-    return x / y + (battery::signum(x % y) == battery::signum(y));
+    return x / y + (battery::signum(tmod(x, y)) == battery::signum(y));
   }
 }
 
+// The ceiling modulus has the sign of `-y`: the truncated modulus is shifted by `-y` when it has the sign of `y`.
 template <class T>
 CUDA INLINE constexpr T cmod(T x, T y) {
-  return x % y - y * (battery::signum(x % y) == battery::signum(y));
+  T r = tmod(x, y);
+  return r - y * (battery::signum(r) == battery::signum(y));
 }
 
 // Euclidean division and modulus, see (Leijen D. (2003). Division and Modulus for Computer Scientists).
@@ -795,13 +801,16 @@ CUDA INLINE constexpr T ediv(T x, T y) {
     return y > 0 ? fdiv(x, y) : cdiv(x, y);
   }
   else {
-    return x / y - ((x % y >= 0) ? 0 : battery::signum(y));
+    return x / y - ((tmod(x, y) >= 0) ? 0 : battery::signum(y));
   }
 }
 
+// The Euclidean modulus is non-negative: a negative truncated modulus is shifted by `|y|`.
+// `r - y` avoids computing `-y`, which overflows when `y` is the smallest integer.
 template <class T>
 CUDA INLINE constexpr T emod(T x, T y) {
-  return x % y + y * ((x % y >= 0) ? 0 : battery::signum(y));
+  T r = tmod(x, y);
+  return r >= T(0) ? r : (y > T(0) ? r + y : r - y);
 }
 
 template<typename T>
