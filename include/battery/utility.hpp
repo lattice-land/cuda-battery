@@ -736,11 +736,17 @@ CUDA INLINE constexpr T tdiv(T x, T y) {
   }
 }
 
-// Truncated modulus (`x % y` for integers), computed without `%` so that it is also defined on floating-point numbers.
-// No intermediate overflow: |y * tdiv(x, y)| <= |x|.
+// Truncated modulus: `x % y` for integers.
+// Floating-point numbers have no `%`, so it is computed as `x - y * tdiv(x, y)`.
+// No intermediate overflow there: |y * tdiv(x, y)| <= |x|.
 template <class T>
 CUDA INLINE constexpr T tmod(T x, T y) {
-  return x - y * tdiv(x, y);
+  if constexpr(std::is_integral_v<T>) {
+    return x % y;
+  }
+  else {
+    return x - y * tdiv(x, y);
+  }
 }
 
 // Floor division and modulus, see (Leijen D. (2003). Division and Modulus for Computer Scientists).
