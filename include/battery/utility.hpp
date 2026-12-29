@@ -14,6 +14,7 @@
 #include <bit>
 
 #ifdef __NVCC__
+  #include <cuda/std/bit>
   #include <cuda/std/numeric>
 #else
   #include <numeric>
@@ -32,6 +33,16 @@ namespace battery {
   using std::saturating_add;
   using std::saturating_sub;
   using std::saturating_mul;
+#endif
+}
+
+/** `has_single_bit(x)` is `true` if the unsigned integer `x` is a power of two.
+ * It is `cuda::std::has_single_bit` when compiling with NVCC, and `std::has_single_bit` otherwise. */
+namespace battery {
+#ifdef __NVCC__
+  using cuda::std::has_single_bit;
+#else
+  using std::has_single_bit;
 #endif
 }
 

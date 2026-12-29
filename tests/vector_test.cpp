@@ -157,10 +157,10 @@ TEST(Vector, PoolAllocAlignment) {
 #ifndef NDEBUG
 TEST(VectorDeathTest, PoolAllocAlignmentNotPowerOfTwo) {
   unsigned char mem[100];
-  EXPECT_DEATH(pool_allocator(mem, 100, 10), "is_power_of_two");
-  EXPECT_DEATH(pool_allocator(mem, 100, 0), "is_power_of_two");
+  EXPECT_DEATH(pool_allocator(mem, 100, 10), "has_single_bit");
+  EXPECT_DEATH(pool_allocator(mem, 100, 0), "has_single_bit");
   pool_allocator alloc(mem, 100);
-  EXPECT_DEATH(alloc.align_at(12), "is_power_of_two");
+  EXPECT_DEATH(alloc.align_at(12), "has_single_bit");
 }
 #endif
 

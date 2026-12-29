@@ -205,10 +205,6 @@ namespace impl {
   __constant__
 #endif
 static const int power2[17] = {0, 1, 2, 2, 4, 4, 4, 4, 8, 8, 8, 8, 8, 8, 8, 8, 16};
-
-CUDA inline constexpr bool is_power_of_two(size_t x) {
-  return x != 0 && (x & (x - 1)) == 0;
-}
 }
 
 /** An allocator allocating memory from a pool of memory.
@@ -232,7 +228,7 @@ class pool_allocator {
     CUDA control_block(unsigned char* mem, size_t capacity, size_t alignment)
      : mem(mem), capacity(capacity), offset(0), alignment(alignment), num_deallocations(0), num_allocations(0), unaligned_wasted_bytes(0), counter(1)
     {
-      assert(impl::is_power_of_two(alignment));
+      assert(has_single_bit(alignment));
     }
 
     CUDA void* allocate(size_t bytes) {
@@ -317,7 +313,7 @@ public:
 
   /** Change the alignment of the next allocations, and return the previous one. `alignment` must be a power of two. */
   CUDA size_t align_at(size_t alignment) {
-    assert(impl::is_power_of_two(alignment));
+    assert(has_single_bit(alignment));
     size_t old = block->alignment;
     block->alignment = alignment;
     return old;
