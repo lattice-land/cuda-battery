@@ -585,21 +585,45 @@ CUDA NI constexpr T ipow(T a, T b) {
   return p;
 }
 
+namespace impl {
+  /** \return `true` if `b^r <= x`, without computing `b^r` if it overflows.
+   * \pre `b > 0` and `x >= 0`. */
+  template <class T>
+  CUDA constexpr bool ipow_leq(T b, int r, T x) {
+    T p = 1;
+    for(int i = 0; i < r; ++i) {
+      if(p > x / b) { return false; } // p * b > x
+      p *= b;
+    }
+    return true;
+  }
+}
+
+/** The `r`-th root of `x` rounded down: the largest `l` such that `l^r <= x`.
+ * The result is exact for all `x`, and no intermediate computation overflows.
+ * \pre `x >= 0` and `r >= 1`. */
 template <class T>
-CUDA T iroots_down(T x, int r) {
+CUDA constexpr T iroots_down(T x, int r) {
   static_assert(std::is_integral_v<T>, "iroots_down is only working on integer value.");
-  T l = static_cast<T>(pow(x, 1.0 / r)); // Initial estimate
-  while ((l + 1) * l * l <= x) l++;  // Adjust upwards if needed
-  while (l * l * l > x) l--;  // Adjust downwards if overestimated
+  assert(x >= T{0} && r >= 1);
+  // Invariant: `l^r <= x` and `(u+1)^r > x`.
+  T l = 0;
+  T u = x;
+  while(l < u) {
+    T m = u - (u - l) / 2; // l < m <= u
+    if(impl::ipow_leq(m, r, x)) { l = m; }
+    else { u = m - 1; }
+  }
   return l;
 }
 
+/** The `r`-th root of `x` rounded up: the smallest `u` such that `u^r >= x`.
+ * \pre `x >= 0` and `r >= 1`. */
 template <class T>
-CUDA T iroots_up(T x, int r) {
-    static_assert(std::is_integral_v<T>, "iroots_down is only working on integer value.");
-    T u = static_cast<T>(pow(x, 1.0 / r)); // Initial estimate
-    while (u * u * u < x) u++;  // Adjust upwards if underestimated
-    return u;
+CUDA constexpr T iroots_up(T x, int r) {
+  static_assert(std::is_integral_v<T>, "iroots_up is only working on integer value.");
+  if(x == T{0}) { return 0; }
+  return iroots_down<T>(x - 1, r) + 1;
 }
 
 #define FLOAT_ARITHMETIC_CUDA_IMPL(name, cudaname)   \
