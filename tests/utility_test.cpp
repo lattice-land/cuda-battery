@@ -47,3 +47,25 @@ TEST(Utility, Saturating) {
   EXPECT_EQ(battery::saturating_mul(LLONG_MAX, -2LL), LLONG_MIN);
   EXPECT_EQ(battery::saturating_add(3, 4), 7);
 }
+
+TEST(Utility, IntegerRoots) {
+  for(int r = 1; r <= 4; ++r) {
+    for(int x = 0; x <= 2000; ++x) {
+      int l = battery::iroots_down(x, r);
+      EXPECT_LE(battery::ipow(l, r), x);
+      EXPECT_GT(battery::ipow(l + 1, r), x);
+      int u = battery::iroots_up(x, r);
+      EXPECT_EQ(u, battery::ipow(l, r) == x ? l : l + 1);
+    }
+  }
+  // The square (or the cube) of the root does not fit in the type, or the root is not exactly computed by `pow`.
+  EXPECT_EQ(battery::iroots_up(46340 * 46340, 2), 46340);
+  EXPECT_EQ(battery::iroots_up(1292 * 1292, 2), 1292);
+  EXPECT_EQ(battery::iroots_down(INT_MAX, 2), 46340);
+  EXPECT_EQ(battery::iroots_up(INT_MAX, 2), 46341);
+  EXPECT_EQ(battery::iroots_up(1LL << 62, 2), 1LL << 31);
+  EXPECT_EQ(battery::iroots_up((1LL << 62) + 1, 2), (1LL << 31) + 1);
+  EXPECT_EQ(battery::iroots_up(3037000499LL * 3037000499LL, 2), 3037000499LL);
+  EXPECT_EQ(battery::iroots_down(3037000499LL * 3037000499LL - 1, 2), 3037000498LL);
+  EXPECT_EQ(battery::iroots_down(LLONG_MAX, 3), 2097151LL);
+}
