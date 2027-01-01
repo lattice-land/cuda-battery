@@ -850,6 +850,12 @@ CUDA INLINE constexpr T emod(T x, T y) {
   return r >= T(0) ? r : (y > T(0) ? r + y : r - y);
 }
 
+/** The largest number of significant decimal digits needed to represent exactly any finite value of the floating-point type `T` (IEEE-754 single and double precision).
+ * It is reached by values close to the smallest normal number.
+ * Note that `std::numeric_limits<T>::max_digits10` (9 and 17) is only enough to read back the same value: the decimal number can be smaller or greater than the floating-point number. */
+template <class T>
+inline constexpr int exact_digits10 = std::is_same_v<T, float> ? 112 : 767;
+
 template<typename T>
 CUDA NI void print(const T& t) {
   t.print();
@@ -865,8 +871,8 @@ template<> CUDA NI inline void print(const unsigned short &x) { printf("%d", (in
 template<> CUDA NI inline void print(const unsigned int &x) { printf("%u", x); }
 template<> CUDA NI inline void print(const unsigned long &x) { printf("%lu", x); }
 template<> CUDA NI inline void print(const unsigned long long &x) { printf("%llu", x); }
-template<> CUDA NI inline void print(const float &x) { printf("%f", x); }
-template<> CUDA NI inline void print(const double &x) { printf("%lf", x); }
+template<> CUDA NI inline void print(const float &x) { printf("%.112g", x); } // see `exact_digits10`.
+template<> CUDA NI inline void print(const double &x) { printf("%.767g", x); } // see `exact_digits10`.
 template<> CUDA NI inline void print(char const* const &x) { printf("%s", x); }
 
 } // namespace battery

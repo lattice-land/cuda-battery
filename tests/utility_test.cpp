@@ -5,6 +5,9 @@
 #include "battery/vector.hpp"
 #include <climits>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 
 using namespace battery;
 
@@ -68,4 +71,41 @@ TEST(Utility, IntegerRoots) {
   EXPECT_EQ(battery::iroots_up(3037000499LL * 3037000499LL, 2), 3037000499LL);
   EXPECT_EQ(battery::iroots_down(3037000499LL * 3037000499LL - 1, 2), 3037000498LL);
   EXPECT_EQ(battery::iroots_down(LLONG_MAX, 3), 2097151LL);
+}
+
+template <class T>
+std::string printed(T x) {
+  ::testing::internal::CaptureStdout();
+  battery::print(x);
+  return ::testing::internal::GetCapturedStdout();
+}
+
+/** The text printed is exactly the floating-point number: more digits do not change it, and it is read back to the same value. */
+template <class T>
+void exact_print_test(T x) {
+  std::string s = printed(x);
+  EXPECT_EQ(static_cast<T>(std::strtold(s.c_str(), nullptr)), x) << s;
+  char more[2000];
+  std::snprintf(more, sizeof(more), "%.1500g", static_cast<double>(x));
+  EXPECT_EQ(s, more);
+}
+
+TEST(Utility, PrintExactFloatingPoint) {
+  EXPECT_EQ(printed(0.5), "0.5");
+  EXPECT_EQ(printed(-2.0), "-2");
+  EXPECT_EQ(printed(-2.0f), "-2");
+  EXPECT_EQ(printed(0.1), "0.1000000000000000055511151231257827021181583404541015625");
+  EXPECT_EQ(printed(0.1f), "0.100000001490116119384765625");
+  EXPECT_EQ(printed(16777215.0f), "16777215");
+  EXPECT_EQ(printed(9007199254740991.0), "9007199254740991");
+  for(double x : {0.1, 1e-7, 1e-60, -1.0/3.0, std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::min(),
+    std::nextafter(std::numeric_limits<double>::min() * 2, 0.0), std::nextafter(std::numeric_limits<double>::min(), 0.0), std::numeric_limits<double>::max()})
+  {
+    exact_print_test<double>(x);
+  }
+  for(float x : {0.1f, 1e-7f, 1e-30f, -1.0f/3.0f, std::numeric_limits<float>::denorm_min(), std::numeric_limits<float>::min(),
+    std::nextafter(std::numeric_limits<float>::min() * 2, 0.0f), std::nextafter(std::numeric_limits<float>::min(), 0.0f), std::numeric_limits<float>::max()})
+  {
+    exact_print_test<float>(x);
+  }
 }
